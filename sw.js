@@ -1,4 +1,4 @@
-const CACHE = "changan-inventory-v1";
+const CACHE = "changan-inventory-v2";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -18,6 +18,28 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
+function isNavigationRequest(request, url) {
+  return (
+    request.mode === "navigate" ||
+    url.pathname.endsWith("/") ||
+    url.pathname.endsWith("index.html")
+  );
+}
+
+function networkFirst(request, fallbackUrl) {
+  return fetch(request, { cache: "no-store" })
+    .then((response) => {
+      if (response && response.ok) {
+        const copy = response.clone();
+        caches.open(CACHE).then((cache) => cache.put(request, copy));
+      }
+      return response;
+    })
+    .catch(() =>
+      caches.match(request).then((cached) => cached || caches.match(fallbackUrl)),
+    );
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
@@ -25,14 +47,27 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (url.pathname.endsWith("config.js")) {
+    event.respondWith(networkFirst(request, "./config.js"));
+    return;
+  }
+
+  if (isNavigationRequest(request, url)) {
+    event.respondWith(networkFirst(request, "./index.html"));
+    return;
+  }
+
+  if (url.pathname.includes("/assets/")) {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(request, copy));
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((response) => {
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE).then((cache) => cache.put(request, copy));
+          }
           return response;
-        })
-        .catch(() => caches.match(request).then((cached) => cached || caches.match("./config.js"))),
+        });
+      }),
     );
     return;
   }
